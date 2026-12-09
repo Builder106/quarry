@@ -17,7 +17,7 @@
     "format:fix": "prettier --write ."
   },
   "dependencies": {
-    "viem": "^2.58.8"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -25,7 +25,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "prettier-plugin-organize-imports": "^4.1.0",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "^8.74.0"
