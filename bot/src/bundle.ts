@@ -30,6 +30,10 @@ const AAVE_POOL_ABI = parseAbi([
 const DEFAULT_SAFETY_BPS = 1n;
 const BPS_DENOMINATOR = 10_000n;
 
+function shaveOutput(amount: bigint, safetyBps: bigint): bigint {
+  return amount - (amount * safetyBps) / BPS_DENOMINATOR;
+}
+
 export type CalldataOptions = {
   /// Basis points (1/10,000ths) to shave off each leg's requested output.
   /// 0 disables the margin entirely; the executor will then ask for the
@@ -40,6 +44,22 @@ export type CalldataOptions = {
   /// expected MEV competition floor so the bundle bails if a faster
   /// searcher partially fills first.
   minProfit?: bigint;
+};
+
+export type TriangularHop = {
+  /// Pair called for this hop and its Uniswap V2 output slots.
+  pair: Address;
+  amount0Out: bigint;
+  amount1Out: bigint;
+};
+
+export type TriangularArb = {
+  /// Asset deposited for the first hop and measured for profit.
+  tokenIn: Address;
+  amountIn: bigint;
+  /// Exactly three pair calls, in execution order. The caller determines the
+  /// output slot for each pair from that pair's token ordering.
+  hops: readonly [TriangularHop, TriangularHop, TriangularHop];
 };
 
 /// Build the 220-byte packed calldata for the V2 Quarry executor.
@@ -62,9 +82,8 @@ export function buildExecutorCalldata(arb: ScoredArb, options: CalldataOptions =
 
   // Shave the safety margin off both leg outputs. The scored profit
   // shrinks by ~2× safetyBps as a result.
-  const shave = (x: bigint): bigint => x - (x * safetyBps) / BPS_DENOMINATOR;
-  const intermediateOut = shave(arb.intermediateOut);
-  const expectedOut = shave(arb.expectedOut);
+  const intermediateOut = shaveOutput(arb.intermediateOut, safetyBps);
+  const expectedOut = shaveOutput(arb.expectedOut, safetyBps);
 
   // Uniswap V2 convention: token0 has the lower address. Both pools share
   // the same ordering for a given (baseToken, intermediateToken) pair, so
@@ -92,6 +111,62 @@ export function buildExecutorCalldata(arb: ScoredArb, options: CalldataOptions =
       amount0OutP2,
       amount1OutP2,
       arb.baseToken,
+      minProfit,
+    ],
+  );
+}
+
+/// Build the 304-byte packed calldata for a three-hop triangular route.
+///
+/// Layout (from Executor.yul):
+///   bytes   0..20  : address pool1
+///   bytes  20..40  : address pool2
+///   bytes  40..60  : address pool3
+///   bytes  60..92  : uint256 amount0OutP1
+///   bytes  92..124 : uint256 amount1OutP1
+///   bytes 124..156 : uint256 amount0OutP2
+///   bytes 156..188 : uint256 amount1OutP2
+///   bytes 188..220 : uint256 amount0OutP3
+///   bytes 220..252 : uint256 amount1OutP3
+///   bytes 252..272 : address tokenIn
+///   bytes 272..304 : uint256 minProfit
+///
+/// Each hop's non-zero output is shaved by the same safety margin used by the
+/// two-hop builder. Explicit slots keep this builder correct when token0 and
+/// token1 order changes between pairs in a triangle.
+export function buildTriangularExecutorCalldata(
+  arb: TriangularArb,
+  options: CalldataOptions = {},
+): Hex {
+  const safetyBps = options.safetyBps ?? DEFAULT_SAFETY_BPS;
+  const minProfit = options.minProfit ?? 0n;
+  const [hop1, hop2, hop3] = arb.hops;
+
+  return encodePacked(
+    [
+      'address',
+      'address',
+      'address',
+      'uint256',
+      'uint256',
+      'uint256',
+      'uint256',
+      'uint256',
+      'uint256',
+      'address',
+      'uint256',
+    ],
+    [
+      hop1.pair,
+      hop2.pair,
+      hop3.pair,
+      shaveOutput(hop1.amount0Out, safetyBps),
+      shaveOutput(hop1.amount1Out, safetyBps),
+      shaveOutput(hop2.amount0Out, safetyBps),
+      shaveOutput(hop2.amount1Out, safetyBps),
+      shaveOutput(hop3.amount0Out, safetyBps),
+      shaveOutput(hop3.amount1Out, safetyBps),
+      arb.tokenIn,
       minProfit,
     ],
   );
@@ -190,6 +265,30 @@ export function buildDirectCall(
   options: CalldataOptions = {},
 ): ExecutionCall {
   return { to: executor, data: buildExecutorCalldata(arb, options) };
+}
+
+/// Build the bot's outgoing transaction for a three-hop V3 flashloan call.
+export function buildTriangularFlashloanCall(
+  arb: TriangularArb,
+  executor: Address,
+  options: CalldataOptions = {},
+): ExecutionCall {
+  const params = buildTriangularExecutorCalldata(arb, options);
+  const data = encodeFunctionData({
+    abi: AAVE_POOL_ABI,
+    functionName: 'flashLoanSimple',
+    args: [executor, arb.tokenIn, arb.amountIn, params, 0],
+  });
+  return { to: AAVE_V3_POOL, data };
+}
+
+/// Build a direct executor call for a three-hop route.
+export function buildTriangularDirectCall(
+  arb: TriangularArb,
+  executor: Address,
+  options: CalldataOptions = {},
+): ExecutionCall {
+  return { to: executor, data: buildTriangularExecutorCalldata(arb, options) };
 }
 
 /// Address that builds use to identify our executor on-chain. Not strictly

@@ -19,7 +19,7 @@
 
 If one store sells an item for $10 and another buys it for $12, a courier could profit from the difference. Quarry monitors decentralized exchanges for temporary price differences and uses flash loans to execute trades without upfront capital.
 
-Quarry operates as a hybrid MEV arbitrage engine. A TypeScript scanner watches Ethereum's public mempool for swaps about to land on a Uniswap-V2-shaped DEX. For each candidate, it computes the post-trade price impact, runs a closed-form optimal-input solver against the reserves, and packs a 220-byte calldata payload whenever round-trip profit covers fees and gas. The executor is a custom Yul contract (492 bytes of runtime bytecode) that performs the full two-hop arbitrage and reverts atomically if realized profit falls short.
+Quarry operates as a hybrid MEV arbitrage engine. A TypeScript scanner watches Ethereum's public mempool for swaps about to land on a Uniswap-V2-shaped DEX. For each candidate, it computes the post-trade price impact, runs a closed-form optimal-input solver against the reserves, and packs calldata whenever round-trip profit covers fees and gas. The executor is a custom Yul contract that performs two-hop and three-hop routes, then reverts atomically if realized profit falls short.
 
 > **Scope:** Quarry targets cross-DEX arbitrage (closing price gaps to improve market price efficiency). Predatory strategies such as sandwiches or JIT attacks against retail traders are strictly out of scope. See [CONTRIBUTING.md](CONTRIBUTING.md#out-of-scope).
 
@@ -32,7 +32,7 @@ The executor keeps a trade only when its own balance grows by at least `minProfi
   <img src="assets/diagrams/arbitrage-flow.png" alt="Off-chain, the bot decodes a pending swap, sizes the trade, and signs a transaction. On-chain, the executor swaps on the victim pool, then on the counter pool, then checks whether its profit covers minProfit. If it does, it keeps the profit. If not, it reverts and both swaps are undone." width="880">
 </picture>
 
-The scanner decodes a pending Uniswap V2 swap, reads both pools through Multicall3, and sizes the trade with a closed-form solver. A signed EIP-1559 transaction carries 220 bytes of packed calldata to the Yul executor, which swaps on the victim pool with `to=Pool2` and then on the counter pool with `to=this`. [Editable HTML source](assets/diagrams/arbitrage-flow.html).
+The scanner decodes a pending Uniswap V2 swap, reads both pools through Multicall3, and sizes the trade with a closed-form solver. A signed EIP-1559 transaction carries packed calldata to the Yul executor, which sends each intermediate output directly to the next pool and returns the final asset to the executor. [Editable HTML source](assets/diagrams/arbitrage-flow.html).
 
 The executor is built as a single Yul contract and reads data directly from a tightly packed byte string. Pool 1 sends its output directly to pool 2, skipping an intermediate token transfer to save gas. A balance snapshot at entry and exit guards the trade: if the price difference disappears before the transaction completes, the transaction reverts.
 
@@ -41,7 +41,7 @@ The executor is built as a single Yul contract and reads data directly from a ti
 ```text
 Quarry/
 ├── contracts/                    # Foundry project: smart contract executor + tests
-│   ├── src/Executor.yul          # 492-byte runtime, two-hop executor
+│   ├── src/Executor.yul          # Yul executor for two- and three-hop routes
 │   ├── test/Executor.t.sol       # Tests, mock pools, safety assertions
 │   ├── test/ExecutorFork.t.sol   # Tests against real network state
 │   └── foundry.toml
@@ -212,7 +212,7 @@ Snapshots checked into [`contracts/.gas-snapshot`](contracts/.gas-snapshot). PRs
 
 ### Works today
 
-- Yul executor: chained two-hop swap on Uniswap-V2-shaped pools with balance-snapshot revert guard. Real-pool fork test green at 110k gas.
+- Yul executor: chained two-hop and three-hop swaps on Uniswap-V2-shaped pools with a balance-snapshot revert guard. Real-pool two-hop fork test remains green at 110k gas.
 - Scanner: WebSocket pending-tx → router filter → calldata decode → multicall reserves → back-run scoring (apply victim → solve optimal input) → 220-byte calldata.
 - Gas gate: refuses to surface opportunities where profit (in WETH terms) doesn't beat the bundle's gas cost at current gas prices.
 - EIP-1559 signing + Flashbots-shape `eth_sendBundle` envelope.

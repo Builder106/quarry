@@ -25,8 +25,11 @@ contract ExecutorFlashloanTest is Test {
     address internal executor;
     MockERC20 internal weth; // borrow asset (base) — also pool2's output token
     MockERC20 internal usdc; // intermediate
+    MockERC20 internal dai; // second intermediate in a triangular route
     MockProfitablePool internal pool1; // pays out USDC
     MockProfitablePool internal pool2; // pays out WETH
+    MockProfitablePool internal triangularPool2; // pays out DAI
+    MockProfitablePool internal triangularPool3; // pays out WETH
 
     function setUp() public {
         string memory artifact = vm.readFile("out/Executor.yul/QuarryExecutor.json");
@@ -40,10 +43,15 @@ contract ExecutorFlashloanTest is Test {
 
         weth = new MockERC20();
         usdc = new MockERC20();
+        dai = new MockERC20();
         pool1 = new MockProfitablePool(usdc);
         pool2 = new MockProfitablePool(weth);
+        triangularPool2 = new MockProfitablePool(dai);
+        triangularPool3 = new MockProfitablePool(weth);
         usdc.mint(address(pool1), 1_000_000 * 1e6);
         weth.mint(address(pool2), 1000 ether);
+        dai.mint(address(triangularPool2), 1000 ether);
+        weth.mint(address(triangularPool3), 1000 ether);
 
         // Etch our mock Aave pool's runtime bytecode at the real mainnet
         // address so the executor's hardcoded auth check passes. The mock
@@ -65,6 +73,34 @@ contract ExecutorFlashloanTest is Test {
         uint256 minProfit
     ) internal pure returns (bytes memory) {
         return abi.encodePacked(pool1_, pool2_, a0p1, a1p1, a0p2, a1p2, tokenIn, minProfit);
+    }
+
+    function _triangularParams(
+        address pool1_,
+        address pool2_,
+        address pool3_,
+        uint256 a0p1,
+        uint256 a1p1,
+        uint256 a0p2,
+        uint256 a1p2,
+        uint256 a0p3,
+        uint256 a1p3,
+        address tokenIn,
+        uint256 minProfit
+    ) internal pure returns (bytes memory) {
+        return abi.encodePacked(
+            pool1_,
+            pool2_,
+            pool3_,
+            a0p1,
+            a1p1,
+            a0p2,
+            a1p2,
+            a0p3,
+            a1p3,
+            tokenIn,
+            minProfit
+        );
     }
 
     function test_Flashloan_ProfitableArb() public {
@@ -91,6 +127,31 @@ contract ExecutorFlashloanTest is Test {
             executorBalBefore + 1.1 ether - amount - premium,
             "executor should keep profit minus premium"
         );
+    }
+
+    function test_Flashloan_ProfitableArb_ThreeHop() public {
+        // WETH → USDC → DAI → WETH through the flashloan callback.
+        uint256 amount = 1 ether;
+        bytes memory params = _triangularParams(
+            address(pool1),
+            address(triangularPool2),
+            address(triangularPool3),
+            0,
+            1000 * 1e6,
+            0,
+            2 ether,
+            0,
+            1.1 ether,
+            address(weth),
+            0
+        );
+
+        uint256 aavePoolBalBefore = weth.balanceOf(AAVE_V3_POOL);
+        IFlashLoanProvider(AAVE_V3_POOL).flashLoanSimple(executor, address(weth), amount, params, 0);
+
+        uint256 premium = (amount * 5) / 10_000;
+        assertEq(weth.balanceOf(AAVE_V3_POOL), aavePoolBalBefore + premium);
+        assertEq(weth.balanceOf(executor), 1.1 ether - amount - premium);
     }
 
     function test_Flashloan_InsufficientProfit_Reverts() public {

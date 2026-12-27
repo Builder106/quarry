@@ -3,6 +3,12 @@
 > random notes on decisions, pivots, bugs, and whatever else is worth remembering later.
 > newest stuff at the top.
 
+## 2026-12-27: added three-hop triangular routing #milestone
+
+the Yul executor now accepts a 304-byte packed route for WETH → USDC → DAI → WETH style cycles. hop 1 sends its output to pool 2, hop 2 sends its output to pool 3, and only the final base token comes back to the executor for the balance and profit guard.
+
+the old 220-byte two-hop format stays valid. the bot has matching direct and flashloan calldata builders, with explicit token0/token1 output slots because pair ordering can change between legs. kept the route-specific logic in the executor instead of adding a generic path abstraction while the project still targets V2-shaped pairs.
+
 ## 2026-10-22: turned the README banner into a hex dump of the real runtime #decision
 
 old banner still had a stale "188 B runtime" chip from before the flashloan entry point grew `Executor.yul` to 492 B, plus generic chrome. `assets/generate-banner.py` now renders all 492 bytes straight from the forge artifact as a hex dump (highlighting `CALL`/`STATICCALL` in gold and the shared `REVERT` in red), with outlined glyphs so GitHub doesn't fall back to Helvetica.

@@ -2,8 +2,8 @@
 //
 // Supports Aave V3 `executeOperation` flashloan entry points and direct
 // V2 swap executions. Dispatch is determined by the 4-byte selector:
-// 0x1b11d0ff routes to executeOperation, and all other 220-byte payloads
-// route to the direct swap path.
+// 0x1b11d0ff routes to executeOperation, and all other 220-byte or 304-byte
+// payloads route to the direct swap path.
 //
 // Packed calldata layout (220 bytes):
 //   bytes   0..20  : address pool1
@@ -14,6 +14,19 @@
 //   bytes 136..168 : uint256 amount1Out for pool2
 //   bytes 168..188 : address tokenIn (equals asset on flashloan path)
 //   bytes 188..220 : uint256 minProfit
+//
+// Three-hop packed calldata layout (304 bytes):
+//   bytes   0..20  : address pool1
+//   bytes  20..40  : address pool2
+//   bytes  40..60  : address pool3
+//   bytes  60..92  : uint256 amount0Out for pool1
+//   bytes  92..124 : uint256 amount1Out for pool1
+//   bytes 124..156 : uint256 amount0Out for pool2
+//   bytes 156..188 : uint256 amount1Out for pool2
+//   bytes 188..220 : uint256 amount0Out for pool3
+//   bytes 220..252 : uint256 amount1Out for pool3
+//   bytes 252..272 : address tokenIn
+//   bytes 272..304 : uint256 minProfit
 //
 // On the flashloan path, the params argument carries this 220-byte payload
 // extracted from calldata[196..416].
@@ -51,23 +64,69 @@ object "QuarryExecutor" {
                 let amount := calldataload(36)
                 let premium := calldataload(68)
 
-                // params content starts at offset 196 (4 selector + 5x32 fixed
-                // args + 32 length). The 220-byte packed payload follows.
-                let pool1 := shr(96, calldataload(196))
-                let pool2 := shr(96, calldataload(216))
-                let a0p1 := calldataload(236)
-                let a1p1 := calldataload(268)
-                let a0p2 := calldataload(300)
-                let a1p2 := calldataload(332)
-                // params[168..188] = tokenIn (must equal `asset`)
-                if iszero(eq(shr(96, calldataload(364)), asset)) { revert(0, 0) }
-                let minProfit := calldataload(384)
+                // The dynamic bytes length is at offset 164 and its packed
+                // content starts at offset 196. Both two-hop and three-hop
+                // payloads use the same callback entry point.
+                let paramsSize := calldataload(164)
+                let pool1
+                let pool2
+                let pool3
+                let a0p1
+                let a1p1
+                let a0p2
+                let a1p2
+                let a0p3
+                let a1p3
+                let tokenIn
+                let minProfit
+
+                switch paramsSize
+                case 220 {
+                    pool1 := shr(96, calldataload(196))
+                    pool2 := shr(96, calldataload(216))
+                    a0p1 := calldataload(236)
+                    a1p1 := calldataload(268)
+                    a0p2 := calldataload(300)
+                    a1p2 := calldataload(332)
+                    tokenIn := shr(96, calldataload(364))
+                    minProfit := calldataload(384)
+                }
+                case 304 {
+                    pool1 := shr(96, calldataload(196))
+                    pool2 := shr(96, calldataload(216))
+                    pool3 := shr(96, calldataload(236))
+                    a0p1 := calldataload(256)
+                    a1p1 := calldataload(288)
+                    a0p2 := calldataload(320)
+                    a1p2 := calldataload(352)
+                    a0p3 := calldataload(384)
+                    a1p3 := calldataload(416)
+                    tokenIn := shr(96, calldataload(448))
+                    minProfit := calldataload(468)
+                }
+                default { revert(0, 0) }
+
+                if iszero(eq(tokenIn, asset)) { revert(0, 0) }
 
                 let balanceBefore := erc20BalanceOf(asset, address())
 
                 erc20Transfer(asset, pool1, amount)
 
-                runSwaps(pool1, pool2, a0p1, a1p1, a0p2, a1p2)
+                switch paramsSize
+                case 220 { runSwaps(pool1, pool2, a0p1, a1p1, a0p2, a1p2) }
+                case 304 {
+                    runTriangularSwaps(
+                        pool1,
+                        pool2,
+                        pool3,
+                        a0p1,
+                        a1p1,
+                        a0p2,
+                        a1p2,
+                        a0p3,
+                        a1p3
+                    )
+                }
 
                 let balanceAfter := erc20BalanceOf(asset, address())
                 if lt(balanceAfter, balanceBefore) { revert(0, 0) }
@@ -83,21 +142,64 @@ object "QuarryExecutor" {
             }
             default {
                 // Direct swap entry point
-                if iszero(eq(calldatasize(), 220)) { revert(0, 0) }
+                let size := calldatasize()
+                if iszero(or(eq(size, 220), eq(size, 304))) { revert(0, 0) }
                 if iszero(eq(caller(), sload(0))) { revert(0, 0) }
 
-                let pool1 := shr(96, calldataload(0))
-                let pool2 := shr(96, calldataload(20))
-                let a0p1 := calldataload(40)
-                let a1p1 := calldataload(72)
-                let a0p2 := calldataload(104)
-                let a1p2 := calldataload(136)
-                let tokenIn := shr(96, calldataload(168))
-                let minProfit := calldataload(188)
+                let pool1
+                let pool2
+                let pool3
+                let a0p1
+                let a1p1
+                let a0p2
+                let a1p2
+                let a0p3
+                let a1p3
+                let tokenIn
+                let minProfit
+
+                switch size
+                case 220 {
+                    pool1 := shr(96, calldataload(0))
+                    pool2 := shr(96, calldataload(20))
+                    a0p1 := calldataload(40)
+                    a1p1 := calldataload(72)
+                    a0p2 := calldataload(104)
+                    a1p2 := calldataload(136)
+                    tokenIn := shr(96, calldataload(168))
+                    minProfit := calldataload(188)
+                }
+                case 304 {
+                    pool1 := shr(96, calldataload(0))
+                    pool2 := shr(96, calldataload(20))
+                    pool3 := shr(96, calldataload(40))
+                    a0p1 := calldataload(60)
+                    a1p1 := calldataload(92)
+                    a0p2 := calldataload(124)
+                    a1p2 := calldataload(156)
+                    a0p3 := calldataload(188)
+                    a1p3 := calldataload(220)
+                    tokenIn := shr(96, calldataload(252))
+                    minProfit := calldataload(272)
+                }
 
                 let balanceBefore := erc20BalanceOf(tokenIn, address())
 
-                runSwaps(pool1, pool2, a0p1, a1p1, a0p2, a1p2)
+                switch size
+                case 220 { runSwaps(pool1, pool2, a0p1, a1p1, a0p2, a1p2) }
+                case 304 {
+                    runTriangularSwaps(
+                        pool1,
+                        pool2,
+                        pool3,
+                        a0p1,
+                        a1p1,
+                        a0p2,
+                        a1p2,
+                        a0p3,
+                        a1p3
+                    )
+                }
 
                 let balanceAfter := erc20BalanceOf(tokenIn, address())
                 if lt(balanceAfter, balanceBefore) { revert(0, 0) }
@@ -150,6 +252,39 @@ object "QuarryExecutor" {
                 mstore(0x24, a1p2)
                 mstore(0x44, address())
                 if iszero(call(gas(), pool2, 0, 0x00, 0xa4, 0x00, 0x00)) { revert(0, 0) }
+            }
+
+            // Three-hop triangular route. Each intermediate output is sent
+            // directly to the next pair, so only the final base token returns
+            // to the executor.
+            function runTriangularSwaps(
+                pool1,
+                pool2,
+                pool3,
+                a0p1,
+                a1p1,
+                a0p2,
+                a1p2,
+                a0p3,
+                a1p3
+            ) {
+                mstore(0x00, 0x022c0d9f00000000000000000000000000000000000000000000000000000000)
+                mstore(0x04, a0p1)
+                mstore(0x24, a1p1)
+                mstore(0x44, pool2)
+                mstore(0x64, 0x80)
+                mstore(0x84, 0x00)
+                if iszero(call(gas(), pool1, 0, 0x00, 0xa4, 0x00, 0x00)) { revert(0, 0) }
+
+                mstore(0x04, a0p2)
+                mstore(0x24, a1p2)
+                mstore(0x44, pool3)
+                if iszero(call(gas(), pool2, 0, 0x00, 0xa4, 0x00, 0x00)) { revert(0, 0) }
+
+                mstore(0x04, a0p3)
+                mstore(0x24, a1p3)
+                mstore(0x44, address())
+                if iszero(call(gas(), pool3, 0, 0x00, 0xa4, 0x00, 0x00)) { revert(0, 0) }
             }
         }
     }

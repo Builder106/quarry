@@ -3,9 +3,11 @@ import type { Address, Hex } from 'viem';
 import {
   buildBundlePayload,
   buildExecutorCalldata,
+  buildTriangularExecutorCalldata,
   toCallBundleRequest,
   toJsonRpcRequest,
 } from '../src/bundle';
+import type { TriangularArb } from '../src/bundle';
 import type { ScoredArb } from '../src/score';
 
 const WETH: Address = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
@@ -15,6 +17,8 @@ const USDC: Address = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
 // already carry valid checksums.
 const PAIR_VICTIM: Address = '0xaaaaaaaa0000000000000000000000000000aaaa';
 const PAIR_ARB: Address = '0xbbbbbbbb0000000000000000000000000000bbbb';
+const PAIR_TRIANGULAR_2: Address = '0xcccccccc0000000000000000000000000000cccc';
+const PAIR_TRIANGULAR_3: Address = '0xdddddddd0000000000000000000000000000dddd';
 
 function makeArb(overrides: Partial<ScoredArb> = {}): ScoredArb {
   return {
@@ -29,6 +33,19 @@ function makeArb(overrides: Partial<ScoredArb> = {}): ScoredArb {
     victimPair: PAIR_VICTIM,
     arbPair: PAIR_ARB,
     gasCostWei: 0n,
+    ...overrides,
+  };
+}
+
+function makeTriangularArb(overrides: Partial<TriangularArb> = {}): TriangularArb {
+  return {
+    tokenIn: WETH,
+    amountIn: 1n * 10n ** 18n,
+    hops: [
+      { pair: PAIR_VICTIM, amount0Out: 0n, amount1Out: 2_000n * 10n ** 6n },
+      { pair: PAIR_TRIANGULAR_2, amount0Out: 0n, amount1Out: 2_050n * 10n ** 18n },
+      { pair: PAIR_TRIANGULAR_3, amount0Out: 0n, amount1Out: 1_100n * 10n ** 15n },
+    ],
     ...overrides,
   };
 }
@@ -130,6 +147,43 @@ describe('buildExecutorCalldata', () => {
     const calldata = buildExecutorCalldata(arb, { safetyBps: 50n });
     const a1p1 = BigInt('0x' + sliceBytes(calldata, 72, 32));
     expect(a1p1).toBe(arb.intermediateOut - (arb.intermediateOut * 50n) / 10_000n);
+  });
+});
+
+describe('buildTriangularExecutorCalldata', () => {
+  test('emits 304 bytes total', () => {
+    const calldata = buildTriangularExecutorCalldata(makeTriangularArb());
+    expect(calldata.length).toBe(610);
+  });
+
+  test('keeps all three pairs and output slots in execution order', () => {
+    const arb = makeTriangularArb();
+    const calldata = buildTriangularExecutorCalldata(arb, { safetyBps: 0n });
+
+    expect('0x' + sliceBytes(calldata, 0, 20)).toBe(PAIR_VICTIM.toLowerCase());
+    expect('0x' + sliceBytes(calldata, 20, 20)).toBe(PAIR_TRIANGULAR_2.toLowerCase());
+    expect('0x' + sliceBytes(calldata, 40, 20)).toBe(PAIR_TRIANGULAR_3.toLowerCase());
+    expect(BigInt('0x' + sliceBytes(calldata, 60, 32))).toBe(0n);
+    expect(BigInt('0x' + sliceBytes(calldata, 92, 32))).toBe(2_000n * 10n ** 6n);
+    expect(BigInt('0x' + sliceBytes(calldata, 156, 32))).toBe(2_050n * 10n ** 18n);
+    expect(BigInt('0x' + sliceBytes(calldata, 220, 32))).toBe(1_100n * 10n ** 15n);
+  });
+
+  test('stores tokenIn and minProfit at the end of the route', () => {
+    const calldata = buildTriangularExecutorCalldata(makeTriangularArb(), {
+      safetyBps: 0n,
+      minProfit: 12_345n,
+    });
+
+    expect('0x' + sliceBytes(calldata, 252, 20)).toBe(WETH.toLowerCase());
+    expect(BigInt('0x' + sliceBytes(calldata, 272, 32))).toBe(12_345n);
+  });
+
+  test('shaves every requested output by the safety margin', () => {
+    const arb = makeTriangularArb();
+    const calldata = buildTriangularExecutorCalldata(arb, { safetyBps: 50n });
+    const expected = arb.hops[1].amount1Out - (arb.hops[1].amount1Out * 50n) / 10_000n;
+    expect(BigInt('0x' + sliceBytes(calldata, 156, 32))).toBe(expected);
   });
 });
 

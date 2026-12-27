@@ -14,8 +14,11 @@ contract ExecutorTest is Test {
 
     MockERC20 internal weth; // base asset — what the profit guard measures
     MockERC20 internal usdc; // intermediate token between the two hops
+    MockERC20 internal dai; // second intermediate token for triangular routes
     MockProfitablePool internal pool1; // first hop, pays out USDC
     MockProfitablePool internal pool2; // second hop, pays out WETH
+    MockProfitablePool internal triangularPool2; // second hop, pays out DAI
+    MockProfitablePool internal triangularPool3; // third hop, pays out WETH
 
     function setUp() public {
         // vm.getCode rejects Yul artifacts (abi field is null) — read the
@@ -31,14 +34,19 @@ contract ExecutorTest is Test {
 
         weth = new MockERC20();
         usdc = new MockERC20();
+        dai = new MockERC20();
         pool1 = new MockProfitablePool(usdc);
         pool2 = new MockProfitablePool(weth);
+        triangularPool2 = new MockProfitablePool(dai);
+        triangularPool3 = new MockProfitablePool(weth);
 
         // Fund both pools generously. Pool1's USDC reserve becomes "what
         // pool2 receives on hop 1"; pool2's WETH reserve becomes "what the
         // executor receives on hop 2".
         usdc.mint(address(pool1), 1_000_000 * 1e6);
         weth.mint(address(pool2), 1000 ether);
+        dai.mint(address(triangularPool2), 1000 ether);
+        weth.mint(address(triangularPool3), 1000 ether);
     }
 
     function _payload(
@@ -52,6 +60,34 @@ contract ExecutorTest is Test {
         uint256 minProfit
     ) internal pure returns (bytes memory) {
         return abi.encodePacked(pool1_, pool2_, a0p1, a1p1, a0p2, a1p2, tokenIn, minProfit);
+    }
+
+    function _triangularPayload(
+        address pool1_,
+        address pool2_,
+        address pool3_,
+        uint256 a0p1,
+        uint256 a1p1,
+        uint256 a0p2,
+        uint256 a1p2,
+        uint256 a0p3,
+        uint256 a1p3,
+        address tokenIn,
+        uint256 minProfit
+    ) internal pure returns (bytes memory) {
+        return abi.encodePacked(
+            pool1_,
+            pool2_,
+            pool3_,
+            a0p1,
+            a1p1,
+            a0p2,
+            a1p2,
+            a0p3,
+            a1p3,
+            tokenIn,
+            minProfit
+        );
     }
 
     function test_ProfitableArb_TwoHop() public {
@@ -78,6 +114,51 @@ contract ExecutorTest is Test {
         // Atomic: the USDC transfer in hop 1 was undone.
         assertEq(usdc.balanceOf(address(pool2)), 0, "hop 1 must be unwound");
         assertEq(weth.balanceOf(executor), 0);
+    }
+
+    function test_ProfitableArb_ThreeHop() public {
+        // WETH → USDC → DAI → WETH. Each pair sends its output directly to
+        // the next pair, and the final pair sends WETH to the executor.
+        bytes memory payload = _triangularPayload(
+            address(pool1),
+            address(triangularPool2),
+            address(triangularPool3),
+            0,
+            1000 * 1e6,
+            0,
+            2 ether,
+            0,
+            1.1 ether,
+            address(weth),
+            1 ether
+        );
+        (bool ok, bytes memory ret) = executor.call(payload);
+        assertTrue(ok, "profitable three-hop should succeed");
+        assertEq(abi.decode(ret, (uint256)), 1.1 ether, "profit must equal WETH payout");
+        assertEq(weth.balanceOf(executor), 1.1 ether);
+        assertEq(usdc.balanceOf(address(triangularPool2)), 1000 * 1e6);
+        assertEq(dai.balanceOf(address(triangularPool3)), 2 ether);
+    }
+
+    function test_ThreeHopInsufficientProfit_RevertsAtomically() public {
+        bytes memory payload = _triangularPayload(
+            address(pool1),
+            address(triangularPool2),
+            address(triangularPool3),
+            0,
+            1000 * 1e6,
+            0,
+            2 ether,
+            0,
+            0.5 ether,
+            address(weth),
+            1 ether
+        );
+        (bool ok,) = executor.call(payload);
+        assertFalse(ok, "three-hop must revert when profit < minProfit");
+        assertEq(usdc.balanceOf(address(triangularPool2)), 0, "hop 1 must be unwound");
+        assertEq(dai.balanceOf(address(triangularPool3)), 0, "hop 2 must be unwound");
+        assertEq(weth.balanceOf(executor), 0, "hop 3 must be unwound");
     }
 
     function test_Hop1Reverts_StopsAtomically() public {
@@ -158,6 +239,28 @@ contract ExecutorTest is Test {
         emit log_named_uint("gas: two-hop swap (mocks)", used);
     }
 
+    function test_GasCeiling_ThreeHop_WithMocks() public {
+        bytes memory payload = _triangularPayload(
+            address(pool1),
+            address(triangularPool2),
+            address(triangularPool3),
+            0,
+            1000 * 1e6,
+            0,
+            2 ether,
+            0,
+            1.1 ether,
+            address(weth),
+            0
+        );
+        uint256 g0 = gasleft();
+        (bool ok,) = executor.call(payload);
+        uint256 used = g0 - gasleft();
+        assertTrue(ok);
+        assertLt(used, 150_000, "three-hop-with-mocks must stay under 150k gas");
+        emit log_named_uint("gas: three-hop swap (mocks)", used);
+    }
+
     function test_DirectSwap_CalldatasizeInvalid_Reverts() public {
         bytes memory shortPayload = new bytes(219);
         (bool ok,) = executor.call(shortPayload);
@@ -166,6 +269,14 @@ contract ExecutorTest is Test {
         bytes memory longPayload = new bytes(221);
         (bool ok2,) = executor.call(longPayload);
         assertFalse(ok2, "calldatasize > 220 must revert");
+
+        bytes memory shortTriangularPayload = new bytes(303);
+        (bool ok3,) = executor.call(shortTriangularPayload);
+        assertFalse(ok3, "calldatasize < 304 must revert");
+
+        bytes memory longTriangularPayload = new bytes(305);
+        (bool ok4,) = executor.call(longTriangularPayload);
+        assertFalse(ok4, "calldatasize > 304 must revert");
     }
 
     function test_DirectSwap_BalanceDecreased_Reverts() public {
