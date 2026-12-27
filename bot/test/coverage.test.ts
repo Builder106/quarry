@@ -121,12 +121,7 @@ describe('score.ts IO coverage', () => {
       to: '0x3333333333333333333333333333333333333333' as Address,
       deadline: 99999n,
     };
-    const ethScored = await scoreOpportunity(
-      mockClient,
-      ethSwap,
-      'uniswap-v2',
-      10n * 10n ** 18n,
-    );
+    const ethScored = await scoreOpportunity(mockClient, ethSwap, 'uniswap-v2', 10n * 10n ** 18n);
     expect(ethScored).toBeDefined();
   });
 });

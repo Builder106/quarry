@@ -86,11 +86,7 @@ export function scoreFromRawReserves(
   if (!victim) return null;
 
   const victimOriented = orient(victim, tokenA, tokenB);
-  const victimOut = getAmountOut(
-    amountIn,
-    victimOriented.reserveIn,
-    victimOriented.reserveOut,
-  );
+  const victimOut = getAmountOut(amountIn, victimOriented.reserveIn, victimOriented.reserveOut);
   if (victimOut <= 0n) return null;
   const postVictimAReserve = victimOriented.reserveIn + amountIn;
   const postVictimBReserve = victimOriented.reserveOut - victimOut;

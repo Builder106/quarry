@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { decodeFunctionData, parseAbi, type Address } from 'viem';
+import type { TriangularArb } from '../src/bundle';
 import {
   AAVE_V3_POOL,
   buildDirectCall,
@@ -7,7 +8,6 @@ import {
   buildTriangularDirectCall,
   buildTriangularFlashloanCall,
 } from '../src/bundle';
-import type { TriangularArb } from '../src/bundle';
 import type { ScoredArb } from '../src/score';
 
 const WETH: Address = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
