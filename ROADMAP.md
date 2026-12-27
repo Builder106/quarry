@@ -5,7 +5,7 @@ Next steps for the Quarry MEV arbitrage engine and Yul executor.
 ## v0.2 — Multi-Hop & Transaction Expansion
 
 - [x] **3-Hop Triangular Arbitrage**: Pure Yul execution routing for 3-hop triangular arbitrage cycles (e.g. WETH → USDC → DAI → WETH).
-- [ ] **ETH-Side Transaction Decoding**: Decode `swapExactETHForTokens` and plumb `tx.value` through to the candidate scoring solver.
+- [x] **ETH-Side Transaction Decoding**: Decode `swapExactETHForTokens` and plumb `tx.value` through to the candidate scoring solver.
 - [ ] **Multi-Hop Path Expansion**: Expand the transaction decoder to traverse arbitrary swap path lengths beyond the initial hop.
 
 ## v1.0 — Flashloans & Builder Relay Integration

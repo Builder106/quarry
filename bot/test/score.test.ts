@@ -36,6 +36,16 @@ function exactInSwap(amountIn: bigint, path: readonly Address[]): DecodedSwap {
   };
 }
 
+function exactInEthSwap(path: readonly Address[]): DecodedSwap {
+  return {
+    kind: 'exactInETHForTokens',
+    amountOutMin: 0n,
+    path,
+    to: '0x1111111111111111111111111111111111111111',
+    deadline: 0n,
+  };
+}
+
 describe('scoreFromRawReserves (back-run)', () => {
   test('tiny victim swap on aligned pools → no back-run covers fees', () => {
     // Victim swaps 0.01 WETH for USDC. Price move on victim's pool is
@@ -64,6 +74,29 @@ describe('scoreFromRawReserves (back-run)', () => {
     expect(scored.victimPair).toBe(PAIR_UNIV2);
     expect(scored.arbPair).toBe(PAIR_SUSHI);
     expect(scored.gasCostWei).toBe(0n);
+  });
+
+  test('uses tx.value as the input for ETH-side swaps', () => {
+    const raw = bothPoolsAt(BASELINE_USDC, BASELINE_WETH);
+    const amountIn = 100n * 10n ** 18n;
+    const ethScored = scoreFromRawReserves(
+      exactInEthSwap([WETH, USDC]),
+      'uniswap-v2',
+      raw,
+      0n,
+      amountIn,
+    );
+    const tokenScored = scoreFromRawReserves(
+      exactInSwap(amountIn, [WETH, USDC]),
+      'uniswap-v2',
+      raw,
+      0n,
+    );
+
+    expect(ethScored).not.toBeNull();
+    expect(tokenScored).not.toBeNull();
+    expect(ethScored?.amountIn).toBe(tokenScored?.amountIn);
+    expect(ethScored?.profit).toBe(tokenScored?.profit);
   });
 
   test('profit grows with victim impact (monotone in amountIn)', () => {

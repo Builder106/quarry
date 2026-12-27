@@ -72,24 +72,27 @@ export function scoreFromRawReserves(
   victimDex: Dex,
   raw: readonly RawReserves[],
   gasCostWei: bigint,
+  txValue: bigint = 0n,
 ): ScoredArb | null {
-  if (swap.kind !== 'exactInForTokens') return null;
+  if (swap.kind !== 'exactInForTokens' && swap.kind !== 'exactInETHForTokens') return null;
   if (swap.path.length < 2) return null;
   const tokenA = swap.path[0];
   const tokenB = swap.path[1];
   if (!tokenA || !tokenB) return null;
+
+  const amountIn = swap.kind === 'exactInForTokens' ? swap.amountIn : txValue;
 
   const victim = raw.find((r) => r.dex === victimDex);
   if (!victim) return null;
 
   const victimOriented = orient(victim, tokenA, tokenB);
   const victimOut = getAmountOut(
-    swap.amountIn,
+    amountIn,
     victimOriented.reserveIn,
     victimOriented.reserveOut,
   );
   if (victimOut <= 0n) return null;
-  const postVictimAReserve = victimOriented.reserveIn + swap.amountIn;
+  const postVictimAReserve = victimOriented.reserveIn + amountIn;
   const postVictimBReserve = victimOriented.reserveOut - victimOut;
   if (postVictimBReserve <= 0n) return null;
 
@@ -133,8 +136,9 @@ export async function scoreOpportunity(
   client: PublicClient,
   swap: DecodedSwap,
   victimDex: Dex,
+  txValue: bigint = 0n,
 ): Promise<ScoredArb | null> {
-  if (swap.kind !== 'exactInForTokens') return null;
+  if (swap.kind !== 'exactInForTokens' && swap.kind !== 'exactInETHForTokens') return null;
   if (swap.path.length < 2) return null;
   const tokenA = swap.path[0];
   const tokenB = swap.path[1];
@@ -144,5 +148,5 @@ export async function scoreOpportunity(
     fetchReserves(client, tokenA, tokenB, DEXES),
     estimateExecutorGasCost(client),
   ]);
-  return scoreFromRawReserves(swap, victimDex, raw, gasCostWei);
+  return scoreFromRawReserves(swap, victimDex, raw, gasCostWei, txValue);
 }

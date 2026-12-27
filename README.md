@@ -221,7 +221,7 @@ Snapshots checked into [`contracts/.gas-snapshot`](contracts/.gas-snapshot). PRs
 **Known V0 limitations** *(documented in [JOURNAL.md](JOURNAL.md))*
 
 - Scanner only scores the *first hop* of a victim's `path` — multi-hop paths fan out the search surface but aren't yet expanded.
-- Only `exactInForTokens` victim swaps trigger scoring; ETH-side variants (`swapExactETHForTokens`, etc.) decode but don't yet plumb `tx.value` through.
+- Only exact-input token-output swaps (`exactInForTokens` and `exactInETHForTokens`) trigger scoring; exact-output and token-to-ETH variants remain unsupported.
 - Gas gate only fires for WETH-base trades; non-WETH-base profits would need a WETH/baseToken conversion via a third reserve fetch.
 - No flashloan integration — the demo simulates the flashloan via `setStorageAt`. Production deployment would add an Aave V3 flashloan tx in bundle position 0.
 - No actual Flashbots relay submission. The bundle is shaped correctly but the demo submits to a local anvil, not a real relay.

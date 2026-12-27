@@ -52,7 +52,7 @@ async function handleHash(hash: Hex): Promise<void> {
     if (!swap) return;
     matched++;
 
-    const arb = await scoreOpportunity(client, swap, victimDex);
+    const arb = await scoreOpportunity(client, swap, victimDex, tx.value);
     if (!arb) return;
     opportunities++;
 

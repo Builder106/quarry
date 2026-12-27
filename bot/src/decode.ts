@@ -1,7 +1,7 @@
 // Uniswap V2 router calldata decoder. Handles the four router methods that
 // account for >95% of public-mempool swap volume. ETH-variant inputs are
-// callers' responsibility — `amountIn` for `swapExactETHForTokens` lives in
-// `tx.value`, not the calldata, so the scanner fills it post-decode.
+// callers' responsibility. The input for `swapExactETHForTokens` lives in
+// `tx.value`, not the calldata, so the scanner passes it to scoring later.
 
 import { decodeFunctionData, parseAbi, type Address, type Hex } from 'viem';
 import type { Dex } from './pairs';

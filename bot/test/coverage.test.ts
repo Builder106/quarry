@@ -113,6 +113,21 @@ describe('score.ts IO coverage', () => {
 
     const scored = await scoreOpportunity(mockClient, swap, 'uniswap-v2');
     expect(scored).toBeDefined();
+
+    const ethSwap = {
+      kind: 'exactInETHForTokens' as const,
+      amountOutMin: 1n,
+      path: [tokenA, tokenB],
+      to: '0x3333333333333333333333333333333333333333' as Address,
+      deadline: 99999n,
+    };
+    const ethScored = await scoreOpportunity(
+      mockClient,
+      ethSwap,
+      'uniswap-v2',
+      10n * 10n ** 18n,
+    );
+    expect(ethScored).toBeDefined();
   });
 });
 
