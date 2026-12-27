@@ -89,17 +89,7 @@ contract ExecutorFlashloanTest is Test {
         uint256 minProfit
     ) internal pure returns (bytes memory) {
         return abi.encodePacked(
-            pool1_,
-            pool2_,
-            pool3_,
-            a0p1,
-            a1p1,
-            a0p2,
-            a1p2,
-            a0p3,
-            a1p3,
-            tokenIn,
-            minProfit
+            pool1_, pool2_, pool3_, a0p1, a1p1, a0p2, a1p2, a0p3, a1p3, tokenIn, minProfit
         );
     }
 
